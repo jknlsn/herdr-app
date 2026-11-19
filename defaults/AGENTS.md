@@ -1399,10 +1399,12 @@ All of it is in `herdr.d.ts`. In short:
   machine, branch), `machines()` (name, null for this computer; layout:
   `loading`, `ready`, or `unavailable` on this connection; loading ends on
   the first read even if it fails, and offline machines are unavailable),
-  `agents()` (status, app, space, tab, pinned, focused and `since`, which is
-  null when the initial time is unknown and stays the same when looking at a
-  "done" agent on any Herdr client turns it "idle"), `terminals()` (every core
-  terminal), `focused()`, `layout()`, `theme()` (every color by
+  `agents()` (status, app, space, tab, pinned, focused, `title` = the terminal's
+  title; `msg`, `kind`, `progress`, and `report_title` from the root (id-less)
+  OSC 7501 report, only if sent; reports with an id are not included; `since`,
+  which is null when the initial time is unknown and stays the same when
+  looking at a "done" agent on any Herdr client turns it "idle"), `terminals()`
+  (every core terminal), `focused()`, `layout()`, `theme()` (every color by
   name: background (the terminals', cards), canvas (behind cards), chrome
   (sidebars, bars), surface, popover, raised, hover, selected, border,
   input (a stronger border), foreground, muted, dim, accent,
