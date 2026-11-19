@@ -345,7 +345,7 @@ struct Term {
 }
 
 enum TerminalChange {
-    Keep { space: String, tab: String, pane: String, name: String, target: Option<String>, axis: Axis },
+    Keep { space: String, tab: String, pane: String, name: String, target: Option<String>, edge: Edge },
     /// A pane moving to another tab keeps its terminal; only the labels change.
     Move { pane: String, space: String, tab: String, target: String, edge: Edge },
     /// Restore the terminal's placement labels without editing the model.
@@ -475,7 +475,7 @@ pub fn follow_notification_clicks(cx: &mut App) {
 enum LaunchTarget {
     Space { name: String, tab_name: String },
     Tab { name: String },
-    Split { target: String, axis: Axis },
+    Split { target: String, edge: Edge },
 }
 
 struct TerminalLaunch {
@@ -3055,7 +3055,7 @@ impl AppWindow {
                 self.add_new_tab(&space, Tab::new(&tab, &name, &pane, address), focus);
                 json!({ "space": space, "tab": tab, "terminal": address })
             }
-            LaunchTarget::Split { target, axis } => {
+            LaunchTarget::Split { target, edge } => {
                 let Some(target_space) = self.model.space_of(&target).filter(|s| s.id == space) else {
                     return Err("the target pane changed during launch".into());
                 };
@@ -3066,9 +3066,9 @@ impl AppWindow {
                     return Err("the target pane changed during launch".into());
                 }
                 let split = if focus {
-                    self.model.split(&target, axis, &pane, address)
+                    self.model.split(&target, edge, &pane, address)
                 } else {
-                    self.model.split_terminal_unfocused(&target, axis, &pane, address)
+                    self.model.split_terminal_unfocused(&target, edge, &pane, address)
                 };
                 if !split {
                     return Err("the target pane changed during launch".into());
@@ -3181,7 +3181,7 @@ impl AppWindow {
         address.and_then(|a| a.split_once('/').map(|(m, _)| m.to_owned())).or_else(|| self.machine_of(space))
     }
 
-    fn prepare_split(&mut self, pane: Option<String>, axis: Axis, argv: Option<Vec<String>>, folder: Option<String>, window: &Window) -> Result<TerminalLaunch, String> {
+    fn prepare_split(&mut self, pane: Option<String>, edge: Edge, argv: Option<Vec<String>>, folder: Option<String>, window: &Window) -> Result<TerminalLaunch, String> {
         let target = pane.or_else(|| self.model.focused_pane()).ok_or("no pane to split")?;
         let (Some(p), Some(c)) = (self.model.space_of(&target), self.model.tab_of(&target)) else { return Err(format!("no pane {target:?}")) };
         let (space, ctx, fallback) = (p.id.clone(), c.id.clone(), p.folder.clone());
@@ -3192,17 +3192,17 @@ impl AppWindow {
         let on = self.split_machine(target_addr.as_deref(), &space);
         let new = self.model.fresh_id_on("p", on.as_deref());
         let mut root = self.model.tab(&ctx).expect("target tab").root.clone();
-        root.split(&target, axis, Node::block(new.clone(), Content::Terminal { terminal: String::new() }), "initial-size".into());
+        root.split(&target, edge, model::pane(&new, ""), "initial-size".into());
         let size = self.model.active_tab().filter(|tab| tab.id == ctx)
             .and_then(|_| self.initial_size(&root, &new, window));
         Ok(TerminalLaunch {
-            target: LaunchTarget::Split { target, axis },
+            target: LaunchTarget::Split { target, edge },
             machine: on, space, tab: ctx, pane: new, focus: true, argv, cwd, follow, size,
         })
     }
 
     /// A mod as a pane beside the target (a viewer next to the shell).
-    fn split_mod(&mut self, pane: Option<String>, axis: Axis, name: String, props: Value) -> Result<Value, String> {
+    fn split_mod(&mut self, pane: Option<String>, edge: Edge, name: String, props: Value) -> Result<Value, String> {
         let target = pane.or_else(|| self.model.focused_pane()).ok_or("no pane to split")?;
         if self.model.tab_of(&target).is_none() {
             return Err(format!("no pane {target:?}"));
@@ -3213,7 +3213,7 @@ impl AppWindow {
         let machine = self.model.space_of(&target).and_then(|s| s.machine.clone());
         self.require_document(machine.as_deref())?;
         let new = self.model.fresh_id_on("p", machine.as_deref());
-        self.model.split_with(&target, axis, Node::block(new.clone(), Content::Mod { name, props }));
+        self.model.split_with(&target, edge, Node::block(new.clone(), Content::Mod { name, props }));
         Ok(json!({ "pane": new }))
     }
 
@@ -3290,7 +3290,7 @@ impl AppWindow {
         let (address, place) = (addr.to_owned(), place.to_owned());
         let reply = json!({"pending":true,"terminal":addr,"pane":pane,"tab":ctx});
         self.start_terminal_change(address, TerminalChange::Keep {
-            space, tab: ctx, pane, name, target, axis: if place == "right" { Axis::Row } else { Axis::Column },
+            space, tab: ctx, pane, name, target, edge: if place == "right" { Edge::Right } else { Edge::Bottom },
         }, window, cx);
         Ok(reply)
     }
@@ -3383,7 +3383,7 @@ impl AppWindow {
             return;
         }
         match change {
-            TerminalChange::Keep { space, tab, pane, name, target, axis } => {
+            TerminalChange::Keep { space, tab, pane, name, target, edge } => {
                 if !self.live.contains_key(&address) { return; }
                 if self.model.space(&space).is_none() {
                     if let Err(error) = self.park_terminal(&address, window, cx) {
@@ -3395,7 +3395,7 @@ impl AppWindow {
                     let destination = target.filter(|p| self.model.tab_of(p).is_some_and(|t| t.id == tab))
                         .or_else(|| self.model.tab(&tab).and_then(|t| t.root.panes().first().map(|p| p.id.clone())));
                     if let Some(target) = destination {
-                        self.model.split(&target, axis, &pane, &address);
+                        self.model.split(&target, edge, &pane, &address);
                     } else {
                         self.model.add_tab(&space, Tab::new(&tab, &name, &pane, &address));
                     }
@@ -3633,12 +3633,9 @@ impl AppWindow {
         self.reply.take().unwrap_or_else(|| json!({ "ok": true }))
     }
 
-    fn split_axis(args: &Value) -> Result<Axis, String> {
-        match Self::arg(args, "direction") {
-            Some("right") => Ok(Axis::Row),
-            Some("down") => Ok(Axis::Column),
-            other => Err(format!("pane.split direction is \"right\" or \"down\", not {other:?}")),
-        }
+    fn split_direction(args: &Value) -> Result<Edge, String> {
+        let direction = Self::arg(args, "direction");
+        direction.and_then(split_edge).ok_or_else(|| format!("pane.split direction is left, right, up or down, not {direction:?}"))
     }
 
     fn prepare_launch(&mut self, name: &str, args: &Value, person: bool, window: &Window) -> Result<Option<TerminalLaunch>, String> {
@@ -3666,15 +3663,14 @@ impl AppWindow {
                 }
             }
             "pane.split" if Self::arg(args, "mod").is_none() => {
-                self.prepare_split(Self::owned(args, "pane"), Self::split_axis(args)?, Self::argv(args), None, window)?
+                self.prepare_split(Self::owned(args, "pane"), Self::split_direction(args)?, Self::argv(args), None, window)?
             }
             "terminal.open" => {
                 let folder = Self::owned(args, "folder");
                 let argv = Self::argv(args);
-                match Self::arg(args, "place").unwrap_or("tab") {
-                    "right" => self.prepare_split(None, Axis::Row, argv, folder, window)?,
-                    "down" => self.prepare_split(None, Axis::Column, argv, folder, window)?,
-                    _ => {
+                match Self::arg(args, "place").and_then(split_edge) {
+                    Some(edge) => self.prepare_split(None, edge, argv, folder, window)?,
+                    None => {
                         let title = Self::arg(args, "name")
                             .or_else(|| argv.as_ref()?.first().map(|p| p.rsplit('/').next().unwrap_or(p)))
                             .unwrap_or("shell").to_owned();
@@ -3844,12 +3840,12 @@ impl AppWindow {
             }
             // ---- panes
             "pane.split" => {
-                let axis = match Self::split_axis(a) {
-                    Ok(axis) => axis,
+                let edge = match Self::split_direction(a) {
+                    Ok(edge) => edge,
                     Err(error) => return self.fail(error),
                 };
                 let Some(name) = Self::owned(a, "mod") else { return };
-                let r = self.split_mod(Self::owned(a, "pane"), axis, name, a.get("props").cloned().unwrap_or(Value::Null));
+                let r = self.split_mod(Self::owned(a, "pane"), edge, name, a.get("props").cloned().unwrap_or(Value::Null));
                 self.answer(r);
             }
             "pane.close" => {
@@ -6222,11 +6218,22 @@ fn swap_by(args: &Value) -> Result<SwapBy<'_>, String> {
     }
 }
 
+fn split_edge(direction: &str) -> Option<Edge> {
+    match direction {
+        "left" => Some(Edge::Left),
+        "right" => Some(Edge::Right),
+        "up" => Some(Edge::Top),
+        "down" => Some(Edge::Bottom),
+        _ => None,
+    }
+}
+
 fn needs_model_pane(name: &str, args: &Value) -> bool {
     match name {
         "pane.split" | "pane.close" | "pane.move" | "pane.zoom" | "pane.swap" | "pane.rename" | "pane.resize" | "terminal.show" => AppWindow::arg(args, "pane").is_none(),
         "pane.go" => true,
-        "terminal.open" | "terminal.keep" => matches!(AppWindow::arg(args, "place"), Some("right" | "down")),
+        "terminal.open" => AppWindow::arg(args, "place").and_then(split_edge).is_some(),
+        "terminal.keep" => matches!(AppWindow::arg(args, "place"), Some("right" | "down")),
         _ => false,
     }
 }
@@ -6446,7 +6453,7 @@ fn adopt_layout(model: &mut Model, addr: &str, space: &str, ctx: Option<&str>, f
         model.active = active.or_else(|| Some(space.to_owned()));
     } else if let Some(target) = model.tab(&ctx_id).and_then(|tab| tab.root.panes().last().map(|pane| pane.id.clone())) {
         let container = adoption_id(model, "s", addr);
-        model.tab_mut(&ctx_id).unwrap().root.split(&target, Axis::Row, model::pane(&pane, addr), container);
+        model.tab_mut(&ctx_id).unwrap().root.split(&target, Edge::Right, model::pane(&pane, addr), container);
     } else {
         model.add_tab_unselected(space, Tab::new(&ctx_id, "", &pane, addr));
     }
@@ -7373,6 +7380,10 @@ mod tests {
     /// shipped ones run programs on threads of their own, which the test
     /// executor refuses.
     fn open_window<'a>(cx: &'a mut gpui::TestAppContext, mod_name: &str, main_js: &str, layout: serde_json::Value) -> (gpui::Entity<super::AppWindow>, &'a mut gpui::VisualTestContext) {
+        open_window_on(cx, crate::hc::offline(), mod_name, main_js, layout)
+    }
+
+    fn open_window_on<'a>(cx: &'a mut gpui::TestAppContext, core: std::sync::Arc<crate::hc::Core>, mod_name: &str, main_js: &str, layout: serde_json::Value) -> (gpui::Entity<super::AppWindow>, &'a mut gpui::VisualTestContext) {
         use serde_json::json;
         let home = crate::mods::app_dir();
         crate::mods::write_workspace().unwrap();
@@ -7386,7 +7397,7 @@ mod tests {
         let requests = crate::mods::install_policy();
         crate::mods::set_shared("layout".into(), json!("test"));
         crate::mods::set_shared("frame.welcomed".into(), json!("test"));
-        let (view, cx) = cx.add_window_view(|window, cx| super::AppWindow::with_file_events(crate::hc::offline(), requests, Some(crate::files::FileEvents::for_test(home.clone())), window, cx));
+        let (view, cx) = cx.add_window_view(|window, cx| super::AppWindow::with_file_events(core, requests, Some(crate::files::FileEvents::for_test(home.clone())), window, cx));
         assert_eq!(view.update(cx, |this, _| this.layout_name.clone()), "test");
         (view, cx)
     }
@@ -8681,7 +8692,7 @@ export default class extends View {
             this.folders.retain(|id, _| id == "order");
             this.model = crate::model::Model::default();
             let mut tab = crate::model::Tab::new("tb1", "", "p1", "t1");
-            tab.root.split("p1", super::Axis::Row, crate::model::pane("p2", "t2"), "split".into());
+            tab.root.split("p1", super::Edge::Right, crate::model::pane("p2", "t2"), "split".into());
             this.model.add_space("sp1", "", "/tmp", tab);
             this.model.set_word("t1", Some("idle".into()), Some("claude".into()), false);
             this.model.set_word("t2", Some("idle".into()), Some("codex".into()), false);
@@ -8718,7 +8729,7 @@ export default class extends View {
         }));
         cx.simulate_resize(gpui::size(gpui::px(1000.0), gpui::px(600.0)));
         let mut split = crate::model::Tab::new("tb1", "", "p1", "t1");
-        split.root.split("p1", super::Axis::Row, crate::model::pane("p2", "t2"), "row".into());
+        split.root.split("p1", super::Edge::Right, crate::model::pane("p2", "t2"), "row".into());
         view.update_in(cx, |this, window, cx| {
             this.model.add_space("sp1", "", "/tmp", split);
             this.documents.entry(String::new()).or_default().available = true;
@@ -8739,7 +8750,7 @@ export default class extends View {
             let r = this.run_as("pane.resize", json!({ "pane": "p1", "direction": "right" }), false, window, cx);
             assert!(r.get("error").is_none(), "{r}");
             assert_ne!(sizes(this), before, "the divider moved");
-            this.model.tab_mut("tb1").unwrap().root.split("p1", super::Axis::Column, crate::model::pane("p3", "t3"), "col".into());
+            this.model.tab_mut("tb1").unwrap().root.split("p1", super::Edge::Bottom, crate::model::pane("p3", "t3"), "col".into());
             this.sync(window, cx);
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
@@ -8854,7 +8865,7 @@ export default class extends View {
         }));
         cx.update(|window, cx| view.update(cx, |this, cx| {
             this.model.add_space("s1", "one", "", crate::model::Tab::new("a", "a", "pa", "t1"));
-            assert!(this.model.split("pa", crate::layout::Axis::Row, "pb", "t2"));
+            assert!(this.model.split("pa", crate::layout::Edge::Right, "pb", "t2"));
             this.model.select_tab("a");
             assert!(this.model.focus_pane("pa"));
             this.sync(window, cx);
@@ -8967,6 +8978,96 @@ export default class extends View {
     #[test]
     fn new_tabs_without_focus_leave_the_shown_tab() {
         in_own_process("tab_new_without_focus");
+    }
+
+    fn control_reply(view: &gpui::Entity<super::AppWindow>, cx: &mut gpui::VisualTestContext, name: &str, args: serde_json::Value) -> serde_json::Value {
+        let (reply, result) = std::sync::mpsc::channel();
+        view.update_in(cx, |this, window, cx| {
+            this.handle(super::Request::Control { cmd: serde_json::json!({"do":name,"args":args}), reply }, window, cx);
+        });
+        cx.run_until_parked();
+        result.try_recv().unwrap()
+    }
+
+    #[test]
+    fn terminal_open_splits_in_each_direction_and_launches_directly() {
+        in_own_process("terminal_open_splits");
+    }
+
+    #[gpui::test]
+    fn terminal_open_splits(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("terminal_open_splits") {
+            return;
+        }
+        let (core, runs) = crate::hc::answering();
+        let (view, cx) = open_window_on(cx, core, "board", "", json!({
+            "id": "main", "type": "block", "content": { "tab": "active" }
+        }));
+        cx.update(|window, cx| view.update(cx, |this, cx| {
+            this.documents.entry(String::new()).or_default().available = true;
+            this.model.add_space("s1", "one", "", crate::model::Tab::new("a", "a", "pa", "t1"));
+            this.model.select_tab("a");
+            this.sync(window, cx);
+        }));
+        let argv = json!(["node", "tool.js"]);
+        for (place, axis, before) in [
+            ("right", super::Axis::Row, false),
+            ("down", super::Axis::Column, false),
+            ("left", super::Axis::Row, true),
+            ("up", super::Axis::Column, true),
+        ] {
+            let target = view.update(cx, |this, _| this.model.focused_pane().unwrap());
+            let r = control_reply(&view, cx, "terminal.open", json!({ "argv": argv, "place": place }));
+            view.update(cx, |this, _| {
+                assert!(r.get("terminal").is_some(), "{place}: {r}");
+                let pane = r["pane"].as_str().unwrap();
+                assert_eq!(this.model.focused_pane().as_deref(), Some(pane), "{place}");
+                let parent = this.model.active_tab().unwrap().root.parent_of(pane).unwrap();
+                assert_eq!(parent.axis(), Some(axis), "{place}");
+                let pair = if before { [pane, target.as_str()] } else { [target.as_str(), pane] };
+                assert!(parent.children().windows(2).any(|nodes| [nodes[0].id.as_str(), nodes[1].id.as_str()] == pair), "{place}");
+            });
+            assert_eq!(runs.try_recv().unwrap(), argv, "{place}");
+        }
+    }
+
+    #[test]
+    fn pane_splits_place_and_focus_the_new_pane() {
+        in_own_process("pane_splits_left_and_up");
+    }
+
+    #[gpui::test]
+    fn pane_splits_left_and_up(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("pane_splits_left_and_up") {
+            return;
+        }
+        let (core, _) = crate::hc::answering();
+        let (view, cx) = open_window_on(cx, core, "board", "export default () => null;", json!({
+            "id": "main", "type": "block", "content": { "tab": "active" }
+        }));
+        cx.update(|window, cx| view.update(cx, |this, cx| {
+            this.documents.entry(String::new()).or_default().available = true;
+            this.model.add_space("s1", "one", "", crate::model::Tab::new("a", "a", "pa", "t1"));
+            this.sync(window, cx);
+        }));
+        let left = control_reply(&view, cx, "pane.split:left", json!({}));
+        cx.update(|window, cx| view.update(cx, |this, cx| {
+            assert!(left.get("terminal").is_some(), "{left}");
+            let new = left["pane"].as_str().unwrap();
+            assert_eq!(this.model.focused_pane().as_deref(), Some(new));
+            let root = &this.model.active_tab().unwrap().root;
+            assert_eq!(root.children().iter().map(|n| n.id.as_str()).collect::<Vec<_>>(), [new, "pa"]);
+
+            let up = this.run_as("pane.split", json!({ "direction": "up", "pane": "pa", "mod": "board" }), false, window, cx);
+            let board = up["pane"].as_str().unwrap_or_else(|| panic!("{up}"));
+            assert_eq!(this.model.focused_pane().as_deref(), Some(board));
+            let root = &this.model.active_tab().unwrap().root;
+            let wrap = &root.children()[1];
+            assert_eq!(wrap.axis(), Some(super::Axis::Column));
+            assert_eq!(wrap.children().iter().map(|n| n.id.as_str()).collect::<Vec<_>>(), [board, "pa"]);
+        }));
     }
 
     /// `tab.new {mod, focus: false}` adds the tab at the end of its space,
@@ -9698,7 +9799,7 @@ export default class Probe extends View {
 
         view.update_in(cx, |this, window, cx| {
             let tab = this.model.tab_mut("tab").unwrap();
-            tab.root.split("a", super::Axis::Row, crate::model::pane("b", "term-b"), "row".into());
+            tab.root.split("a", super::Edge::Right, crate::model::pane("b", "term-b"), "row".into());
             tab.zoomed = Some("a".into());
             this.sync(window, cx);
         });
@@ -9778,7 +9879,7 @@ export default class Probe extends View {
         view.update_in(cx, |this, window, cx| {
             let one = super::Tab::new("one", "", "a", "term-a");
             let mut split = super::Tab::new("split", "", "b", "term-b");
-            split.root.split("b", super::Axis::Row, crate::model::pane("c", "term-c"), "row".into());
+            split.root.split("b", super::Edge::Right, crate::model::pane("c", "term-c"), "row".into());
             let mut empty = super::Tab::new("empty", "", "unused", "unused");
             empty.root = super::Node::new("empty-row", super::Kind::Row { children: vec![] });
             empty.focused = None;
@@ -9857,8 +9958,8 @@ export default class Probe extends View {
             "id": "context", "type": "block", "content": { "tab": "active" }
         }));
         let mut tab = super::Tab::new("tab", "", "a", "term-a");
-        tab.root.split("a", super::Axis::Row, pane("b", "term-b"), "row".into());
-        tab.root.split("b", super::Axis::Column, pane("c", "term-c"), "column".into());
+        tab.root.split("a", super::Edge::Right, pane("b", "term-b"), "row".into());
+        tab.root.split("b", super::Edge::Bottom, pane("c", "term-c"), "column".into());
         tab.focus("c");
         tab.zoomed = Some("c".into());
         view.update_in(cx, |this, window, cx| {
@@ -10376,10 +10477,10 @@ export default class Probe extends View { render() { return div().child("probe")
     }
 
     fn swap_model() -> super::Model {
-        use crate::layout::Axis;
+        use crate::layout::Edge;
         let mut m = super::Model::default();
         m.add_space("s1", "api", "/src", super::Tab::new("c1", "", "x1", "t1"));
-        m.split("x1", Axis::Row, "x2", "t2");
+        m.split("x1", Edge::Right, "x2", "t2");
         m.add_tab("s1", super::Tab::new("c2", "", "x3", "t3"));
         m.select_tab("c1");
         m.focus_pane("x1");
@@ -10442,6 +10543,10 @@ export default class Probe extends View { render() { return div().child("probe")
             assert!(!super::needs_model_pane(name, &json!({"pane": "explicit-pane"})), "{name}");
         }
         assert!(super::needs_model_pane("pane.go", &json!({"pane": "explicit-pane"})));
+        for place in ["left", "up"] {
+            assert!(super::needs_model_pane("terminal.open", &json!({"place": place})), "{place}");
+            assert!(!super::needs_model_pane("terminal.keep", &json!({"place": place})), "{place}");
+        }
         for name in ["terminal.open", "terminal.keep"] {
             for place in ["right", "down"] {
                 assert!(super::needs_model_pane(name, &json!({"place": place})), "{name} {place}");
@@ -10523,7 +10628,7 @@ export default class Probe extends View { render() { return div().child("probe")
         });
         view.update_in(cx, |this, window, cx| {
             // A mod pane has no terminal to relabel: it moves right away.
-            this.model.split_with("x2", super::Axis::Row, super::Node::block("x9", super::Content::Mod { name: "viewer".into(), props: json!({}) }));
+            this.model.split_with("x2", super::Edge::Right, super::Node::block("x9", super::Content::Mod { name: "viewer".into(), props: json!({}) }));
             let reply = this.run_as("pane.move", json!({"pane": "x9", "tab": "gone"}), false, window, cx);
             assert_eq!(reply, json!({ "pane": "x9", "tab": "gone" }), "{reply}");
             assert_eq!(this.model.tab_of("x9").unwrap().id, "gone");
@@ -10584,7 +10689,7 @@ export default class Probe extends View { render() { return div().child("probe")
 
     #[gpui::test]
     fn pane_move_failures(cx: &mut gpui::TestAppContext) {
-        use super::{Axis, Edge, Tab, TerminalChange};
+        use super::{Edge, Tab, TerminalChange};
         use crate::mirror::Document;
         use serde_json::json;
         if !running_alone("pane_move_failures") {
@@ -10596,7 +10701,7 @@ export default class Probe extends View { render() { return div().child("probe")
         view.update_in(cx, |this, window, cx| {
             this.model = crate::model::Model::default();
             this.model.add_space("s1", "api", "/src", Tab::new("c1", "", "x1", "t1"));
-            this.model.split("x1", Axis::Row, "x2", "t2");
+            this.model.split("x1", Edge::Right, "x2", "t2");
             assert!(this.model.toggle_zoom("x1"));
             let dest = || Tab::new("c2", "", "x3", "t3");
             this.model.add_space("s2", "web", "/src", dest());
