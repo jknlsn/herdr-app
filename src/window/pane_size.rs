@@ -157,7 +157,7 @@ fn pane_size(n: &Node, size: Size<Pixels>, target: &str, frame: Option<TabFrame<
 #[cfg(test)]
 mod tests {
     use super::{TabFrame, pane_size};
-    use crate::layout::{Axis, Content, Line, Node, PaneFrame};
+    use crate::layout::{Content, Edge, Line, Node, PaneFrame};
     use crate::model::Tab;
     use gpui::px;
     use serde_json::json;
@@ -199,7 +199,7 @@ mod tests {
         })).unwrap();
         let mut tab = Tab::new("tab", "", "a", "t1");
         let other = Node::block("b", Content::Terminal { terminal: "t2".into() });
-        assert!(tab.root.split("a", Axis::Row, other, "row".into()));
+        assert!(tab.root.split("a", Edge::Right, other, "row".into()));
         let size = gpui::size(px(100.), px(80.));
         let focused = HashSet::from(["a".into()]);
         let inner = |shown: &Node, frame: TabFrame<'_>| pane_size(shown, size, "a", Some(frame), &focused, 1.).unwrap();

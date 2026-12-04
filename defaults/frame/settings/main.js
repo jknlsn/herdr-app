@@ -666,7 +666,20 @@ export default class Settings extends View {
         this.row(t, "Dark", null, this.themePicker(t, false)),
         this.row(t, "Light", null, this.themePicker(t, true)),
       ], "For the layout you're in: each layout keeps its own light and dark theme."))
-      .child(this.group(t, "Size and fonts", typography));
+      .child(this.group(t, "Size and fonts", typography))
+      .child(this.group(t, "Panes", [
+        this.row(
+          t,
+          "Balance panes automatically",
+          "Keep evenly sized panes even when a pane opens or closes. Leave resized panes alone.",
+          this.toggle(t, "st-pane-autobalance", p.pane_autobalance !== false, (_e, cx) =>
+            this.change((q) => {
+              if (q.pane_autobalance === false) delete q.pane_autobalance;
+              else q.pane_autobalance = false;
+            }, cx),
+          ),
+        ),
+      ]));
   }
 
   keyboard(t) {
