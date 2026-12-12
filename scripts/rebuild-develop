@@ -2,7 +2,6 @@
 set -euo pipefail
 
 FEATURES=(
-  feat/system-notifications
   feat/pane-equalize
   feat/pane-move
   feat/split-left-up:feat/pane-move
