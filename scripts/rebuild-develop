@@ -141,7 +141,7 @@ fi
 if [[ $(git -C "$root" config --bool rerere.enabled || true) != true ]]; then
   printf 'Tip: enable reuse of conflict resolutions with git config rerere.enabled true.\n'
 fi
-run git -C "$root" fetch upstream --tags
+run git -C "$root" fetch --no-recurse-submodules upstream --tags
 if $apply; then require_fast_forward; fi
 if [[ -n $main_path ]]; then
   run git -C "$main_path" merge --ff-only upstream/master
